@@ -1,0 +1,22 @@
+const express=require('express'),http=require('http'),{Server}=require('socket.io');
+const app=express();app.use(express.static('public'));
+const srv=http.createServer(app),io=new Server(srv,{cors:{origin:'*'}});
+const P={},loot={},GUN={ar:{dmg:22,head:40,gap:90},sn:{dmg:80,head:999,gap:1100},pi:{dmg:28,head:55,gap:220}};
+const num=v=>Number.isFinite(v)?v:0;
+io.on('connection',s=>{
+ s.on('join',d=>{if(P[s.id]||!d)return;const map=d.map==='town'?'town':'yard';
+  P[s.id]={id:s.id,name:String(d.name||'Player').slice(0,12),map,x:0,y:0,z:0,ry:0,c:false,hp:100,armor:0,k:0,d:0,last:0};s.join(map)});
+ s.on('state',d=>{const p=P[s.id];if(!p||!d)return;p.x=num(d.x);p.y=num(d.y);p.z=num(d.z);p.ry=num(d.ry);p.c=!!d.c});
+ s.on('shot',d=>{const p=P[s.id];if(p)s.to(p.map).emit('shot',d)});
+ s.on('hit',d=>{const a=P[s.id],t=d&&P[d.id],g=d&&Object.hasOwn(GUN,d.w)&&GUN[d.w],now=Date.now();
+  if(!a||!t||!g||a===t||a.map!==t.map||a.hp<=0||t.hp<=0||now-a.last<g.gap*.8)return;a.last=now;
+  let dmg=d.head?g.head:g.dmg;const soak=Math.min(t.armor,dmg*.5);t.armor-=soak;t.hp-=dmg-soak;
+  if(t.hp<=0){t.hp=0;a.k++;t.d++;io.to(a.map).emit('kill',{a:a.name,b:t.name,head:!!d.head});
+   setTimeout(()=>{t.hp=100;t.armor=0;io.to(t.id).emit('respawn')},3000)}});
+ s.on('loot',i=>{const p=P[s.id];if(!p||p.hp<=0||!Number.isInteger(i)||i<0||i>5)return;const key=p.map+i;
+  if(loot[key]>Date.now())return;loot[key]=Date.now()+15000;const type=['hp','armor','ammo'][i%3];
+  if(type==='hp')p.hp=Math.min(100,p.hp+40);if(type==='armor')p.armor=100;s.emit('got',type);io.to(p.map).emit('taken',i)});
+ s.on('disconnect',()=>delete P[s.id]);
+});
+setInterval(()=>{for(const map of['yard','town'])io.to(map).volatile.emit('snap',Object.values(P).filter(p=>p.map===map))},50);
+srv.listen(process.env.PORT||3000,'0.0.0.0',()=>console.log('http://localhost:'+(process.env.PORT||3000)));
